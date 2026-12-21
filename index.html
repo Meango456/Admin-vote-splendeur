@@ -88,6 +88,7 @@ button { cursor: pointer; }
 .admin-head h1 { margin: 0; font-size: 1.35rem; font-weight: 800; }
 .admin-head .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .note { margin: 0 0 18px; padding: 12px 14px; border-radius: 14px; background: var(--gold-faint); color: var(--gold-hi); font-size: 0.84rem; }
+.adm-time { color: var(--gold, #f3d98b); font-weight: 700; white-space: nowrap }
 .note.live { display: flex; align-items: center; gap: 10px; }
 .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
 .dot.on { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-bg); }
@@ -197,6 +198,7 @@ async function fetchAll(build) {
 }
 
 async function loadData() {
+  try { await sb.rpc('close_expired') } catch (e) {}
   const [c, n, r] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('nominees').select('*').order('position'),
@@ -275,7 +277,7 @@ function drawDashboard() {
       </div>
       <p class="err" id="a-err" hidden></p>
       <p class="note live"><span class="dot${open ? ' on' : ''}"></span><span>${
-        open ? `<strong>${esc(open.title)}</strong> est ouvert : son code QR s'affiche sur l'écran de vote.` : "Aucun vote ouvert : l'écran de vote n'affiche que le logo."
+        open ? `<strong>${esc(open.title)}</strong> est ouvert : son code QR s'affiche sur l'écran de vote. <span class="adm-time" id="adm-time"></span>` : "Aucun vote ouvert : l'écran de vote n'affiche que le logo."
       }</span></p>
       <div class="stats">
         <div class="stat"><b>${total}</b><span>votes au total</span></div>
@@ -292,7 +294,7 @@ function catCard(c) {
   const main =
     c.status === 'ouvert'
       ? `<button class="btn btn-danger btn-sm" data-act="close" data-cat="${c.key}">Arrêter le vote</button>`
-      : `<button class="btn btn-gold btn-sm" data-act="open" data-cat="${c.key}">${c.status === 'clos' ? 'Rouvrir le vote' : 'Lancer le vote'}</button>`
+      : `<button class="btn btn-gold btn-sm" data-act="open" data-cat="${c.key}">${c.status === 'clos' ? 'Rouvrir (2 min)' : 'Lancer le vote'}</button>`
   const p = panel[c.key]
   const tabs = [...(c.free ? [] : [['nominees', 'Nominés']]), ['results', 'Résultats']]
     .map(([k, l]) => `<button class="tab${p === k ? ' on' : ''}" data-act="tab" data-cat="${c.key}" data-tab="${k}">${l}</button>`)
@@ -528,7 +530,15 @@ if (sb) {
       const sig = signature()
       if (sig !== lastSig) { lastSig = sig; drawDashboard() }
     } catch (e) {}
-  }, 6000)
+  }, 4000)
+  // Compte à rebours des 2 minutes de la catégorie ouverte
+  setInterval(() => {
+    const el = document.getElementById('adm-time')
+    const o = cats.find((c) => c.status === 'ouvert')
+    if (!el || !o || !o.opened_at) return
+    const left = Math.max(0, Math.round((new Date(o.opened_at).getTime() + (o.duration_s || 120) * 1000 - Date.now()) / 1000))
+    el.textContent = '· Temps restant ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
+  }, 500)
 } else {
   app.innerHTML = '<div class="admin"><p class="err">Connexion impossible. Vérifie ton réseau et recharge la page.</p></div>'
 }
