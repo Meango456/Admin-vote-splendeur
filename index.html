@@ -132,8 +132,26 @@ button { cursor: pointer; }
 .res-line { display: flex; justify-content: space-between; gap: 10px; font-size: 0.9rem; font-weight: 700; text-transform: uppercase; }
 .res-line em { font-style: normal; color: var(--gold); white-space: nowrap; }
 .bar { height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
-.bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--gold-lo), var(--gold-hi)); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.bar i { display: block; height: 100%; border-radius: inherit; background: var(--c, var(--gold)); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
 .res li:first-child .res-line span::before { content: '👑 '; }
+.chart { display: grid; justify-items: center; margin: 4px 0 18px; }
+.donut { width: min(250px, 74vw); height: auto; display: block; overflow: visible; filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.5)); }
+.donut .ring { fill: none; stroke: rgba(255, 255, 255, 0.07); stroke-width: 5.2; }
+.donut circle.sl { fill: none; stroke-width: 5.2; }
+.donut .c-num { font: 800 6.4px Montserrat, system-ui, sans-serif; fill: #fff; text-anchor: middle; }
+.donut .c-lab { font: 600 2.5px Montserrat, system-ui, sans-serif; fill: #c9b79a; text-anchor: middle; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: baseline; }
+.seg { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(244, 192, 78, 0.25); margin: 0 0 14px; }
+.seg button { padding: 6px 14px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 0.78rem; font-weight: 700; }
+.seg button.on { background: var(--gold); color: #2a1403; }
+.cols { display: flex; align-items: flex-end; gap: 6px; width: 100%; height: 250px; padding: 0 2px; border-bottom: 1.5px solid rgba(244, 192, 78, 0.35); overflow-x: auto; }
+.col { flex: 1 1 0; min-width: 28px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.col .cv { font-size: 0.82rem; font-weight: 800; color: #fff; }
+.col .cb { width: 100%; max-width: 56px; min-height: 3px; border-radius: 8px 8px 2px 2px; background: var(--c, var(--gold)); box-shadow: 0 0 18px -4px var(--c, var(--gold)); transition: height 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.col-names { display: flex; gap: 6px; width: 100%; padding: 6px 2px 0; }
+.col-names span { flex: 1 1 0; min-width: 28px; text-align: center; font-size: 0.66rem; font-weight: 700; color: var(--muted); text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart.wide { grid-template-columns: minmax(0, 1fr); justify-items: stretch; min-width: 0; }
+.chart.wide .cols, .chart.wide .col-names { min-width: 0; }
 .res-total { margin: 14px 0 12px; font-size: 0.82rem; color: var(--muted); }
 .loading { text-align: center; color: var(--muted); padding: 40px 0; }
 @media (prefers-reduced-motion: reduce) {
@@ -184,6 +202,8 @@ let nominees = []
 let counts = {} // id du nominé → nombre de votes
 let freeVotes = {} // catégorie libre → liste de noms écrits
 let lastSig = ''
+let chartMode = 'donut'
+try { chartMode = localStorage.getItem('sv_chart') === 'cols' ? 'cols' : 'donut' } catch (e) {}
 const panel = {} // catégorie → 'nominees' | 'results'
 
 async function fetchAll(build) {
@@ -354,9 +374,26 @@ function resultsPanel(c) {
   const reset = `<button class="btn btn-danger btn-sm" data-act="reset" data-cat="${c.key}">Effacer les votes de cette catégorie</button>`
   if (!total) return `<p class="empty">Aucun vote pour le moment.</p>${reset}`
   const max = Math.max(1, rows[0].count)
-  return `<ol class="res">${rows
-    .map((r) => `<li><div class="res-line"><span>${esc(r.label)}</span><em>${plural(r.count, 'vote')} · ${Math.round((r.count / total) * 100)} %</em></div>
-      <div class="bar"><i style="width:${(r.count / max) * 100}%"></i></div></li>`)
+  const COLORS = ['#f4c04e', '#e0457f', '#4fd1c5', '#a78bfa', '#fb923c', '#60a5fa', '#a3e635', '#f472b6', '#94a3b8']
+  const col = (i) => COLORS[i % COLORS.length]
+  // Diagramme circulaire : chaque part = % des votes (cercle de circonférence 100)
+  let acc = 0
+  const slices = rows
+    .map((r, i) => {
+      const pct = (r.count / total) * 100
+      const s = pct > 0 ? `<circle class="sl" cx="18" cy="18" r="15.9155" stroke="${col(i)}" stroke-dasharray="${Math.max(0, pct - (rows.length > 1 ? 0.6 : 0)).toFixed(2)} ${(100 - pct + (rows.length > 1 ? 0.6 : 0)).toFixed(2)}" stroke-dashoffset="${(25 - acc).toFixed(2)}"/>` : ''
+      acc += pct
+      return s
+    })
+    .join('')
+  const donut = `<div class="chart"><svg class="donut" viewBox="0 0 36 36" role="img" aria-label="Répartition des votes"><circle class="ring" cx="18" cy="18" r="15.9155"/>${slices}<text class="c-num" x="18" y="19.4">${total}</text><text class="c-lab" x="18" y="23.6">${total > 1 ? 'votes' : 'vote'}</text></svg></div>`
+  const cols = `<div class="chart wide"><div class="cols">${rows
+    .map((r, i) => `<div class="col"><span class="cv">${i === 0 ? '👑 ' : ''}${r.count}</span><div class="cb" style="height:${Math.max(1.5, (r.count / max) * 82)}%;--c:${col(i)}"></div></div>`)
+    .join('')}</div><div class="col-names">${rows.map((r) => `<span title="${esc(r.label)}">${esc(r.label.split(' ')[0])}</span>`).join('')}</div></div>`
+  const seg = `<div class="seg" role="group" aria-label="Type de diagramme"><button data-act="chart" data-mode="donut" class="${chartMode === 'donut' ? 'on' : ''}">Camembert</button><button data-act="chart" data-mode="cols" class="${chartMode === 'cols' ? 'on' : ''}">Colonnes</button></div>`
+  return `${seg}${chartMode === 'cols' ? cols : donut}<ol class="res">${rows
+    .map((r, i) => `<li><div class="res-line"><span><i class="dot" style="background:${col(i)}"></i>${esc(r.label)}</span><em>${plural(r.count, 'vote')} · ${Math.round((r.count / total) * 100)} %</em></div>
+      <div class="bar"><i style="width:${(r.count / max) * 100}%;--c:${col(i)}"></i></div></li>`)
     .join('')}</ol>
     <p class="res-total">${plural(total, 'vote')} au total${c.free ? ' · les écritures différentes du même nom sont regroupées' : ''}</p>${reset}`
 }
@@ -410,6 +447,7 @@ async function onClick(e) {
   const { act, cat: key, id } = el.dataset
   const c = cats.find((x) => x.key === key)
   if (act === 'lock') return sb.auth.signOut()
+  if (act === 'chart') { chartMode = el.dataset.mode; try { localStorage.setItem('sv_chart', chartMode) } catch (e) {} return drawDashboard() }
   if (act === 'tab') { panel[key] = panel[key] === el.dataset.tab ? null : el.dataset.tab; return drawDashboard() }
   if (act === 'open') return run(() => sb.from('categories').update({ status: 'ouvert' }).eq('key', key), "Impossible d'ouvrir le vote.")
   if (act === 'close') return run(() => sb.from('categories').update({ status: 'clos' }).eq('key', key), "Impossible d'arrêter le vote.")
