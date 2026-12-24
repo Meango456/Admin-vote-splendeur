@@ -130,6 +130,12 @@ button { cursor: pointer; }
 .res { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .res li { display: grid; gap: 6px; }
 .res-line { display: flex; justify-content: space-between; gap: 10px; font-size: 0.9rem; font-weight: 700; text-transform: uppercase; }
+.tie-box { margin: 12px 0 0; padding: 12px 14px; border-radius: 16px; background: rgba(244, 192, 78, 0.12); border: 1px solid var(--gold-line); font-size: 0.9rem; }
+.tie-box p { margin: 0 0 10px; }
+.tie-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-xs { padding: 6px 12px; font-size: 0.75rem; min-height: 32px; }
+.merge-row { display: flex; justify-content: flex-end; }
+.merge-note { margin: 12px 0 14px; padding: 10px 12px; border-radius: 12px; background: rgba(244, 192, 78, 0.12); font-size: 0.85rem; }
 .res-line em { font-style: normal; color: var(--gold); white-space: nowrap; }
 .bar { height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: inherit; background: var(--c, var(--gold)); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
@@ -202,6 +208,8 @@ let session = null
 let cats = []
 let nominees = []
 let counts = {} // id du nominé → nombre de votes
+let mergeFrom = null // { cat, names, label } : fusion en cours
+let freeRows = {}
 let freeVotes = {} // catégorie libre → liste de noms écrits
 let lastSig = ''
 let chartMode = 'donut'
@@ -310,6 +318,27 @@ function drawDashboard() {
     </div>`
 }
 
+// Classement d'une catégorie terminée (pour repérer une égalité en tête)
+function rankOf(c) {
+  if (c.free) {
+    const map = new Map()
+    ;(freeVotes[c.key] || []).forEach((name) => {
+      const k = nameKey(name)
+      const e = map.get(k) || { count: 0, spell: {} }
+      e.count++
+      e.spell[name] = (e.spell[name] || 0) + 1
+      map.set(k, e)
+    })
+    return [...map.values()].map((e) => ({ label: titleCase(Object.entries(e.spell).sort((x, y) => y[1] - x[1])[0][0]), count: e.count })).sort((x, y) => y.count - x.count)
+  }
+  return nomsOf(c.key).map((n) => ({ label: n.name, count: counts[n.id] || 0 })).sort((x, y) => y.count - x.count)
+}
+function tiedTop(c) {
+  const r = rankOf(c)
+  if (!r.length || r[0].count === 0) return []
+  const t = r.filter((x) => x.count === r[0].count)
+  return t.length > 1 ? t : []
+}
 function catCard(c) {
   const n = nomsOf(c.key).length
   const v = votesIn(c)
@@ -325,6 +354,12 @@ function catCard(c) {
     c.status !== 'clos' ? '' : c.show_winner
       ? `<button class="btn btn-gold btn-sm" data-act="hidewin" data-cat="${c.key}">Masquer le gagnant</button>`
       : `<button class="btn btn-ghost btn-sm" data-act="showwin" data-cat="${c.key}">Afficher la photo du gagnant</button>`
+  const tied = c.status === 'clos' ? tiedTop(c) : []
+  const chosenOk = tied.some((t) => nameKey(t.label) === nameKey(c.winner_label || ''))
+  const tieBox = tied.length
+    ? `<div class="tie-box"><p><b>Égalité en tête</b> (${plural(tied[0].count, 'vote')} chacun). ${chosenOk ? `Gagnant choisi : <b>${esc(c.winner_label)}</b>.` : 'Choisis le gagnant à afficher :'}</p>
+        <div class="tie-btns">${tied.map((t) => `<button class="btn ${chosenOk && nameKey(t.label) === nameKey(c.winner_label) ? 'btn-gold' : 'btn-ghost'} btn-sm" data-act="pickwin" data-cat="${c.key}" data-label="${esc(t.label)}">${esc(t.label)}</button>`).join('')}</div></div>`
+    : ''
   const p = panel[c.key]
   const tabs = [...(c.free ? [] : [['nominees', 'Nominés']]), ['results', 'Résultats']]
     .map(([k, l]) => `<button class="tab${p === k ? ' on' : ''}" data-act="tab" data-cat="${c.key}" data-tab="${k}">${l}</button>`)
@@ -336,6 +371,7 @@ function catCard(c) {
       <span class="pill ${c.status}">${STATUS_LABEL[c.status]}</span>
     </div>
     <div class="cat-actions">${main}${winBtn}${showBtn}</div>
+    ${tieBox}
     ${c.show_results || c.show_winner ? `<p class="shown">📺 ${c.show_winner ? 'La photo du gagnant' : 'Le diagramme'} est affiché sur l'écran de vote.</p>` : ''}
     <div class="tabs">${tabs}</div>
     ${p ? `<div class="panel">${p === 'nominees' ? nomineesPanel(c) : resultsPanel(c)}</div>` : ''}
@@ -375,13 +411,15 @@ function resultsPanel(c) {
       e.spell[name] = (e.spell[name] || 0) + 1
       map.set(k, e)
     })
-    rows = [...map.values()].map((e) => ({ label: titleCase(Object.entries(e.spell).sort((a, b) => b[1] - a[1])[0][0]), count: e.count }))
+    rows = [...map.values()].map((e) => ({ label: titleCase(Object.entries(e.spell).sort((a, b) => b[1] - a[1])[0][0]), count: e.count, names: Object.keys(e.spell) }))
+    freeRows[c.key] = rows
     total = (freeVotes[c.key] || []).length
   } else {
     rows = nomsOf(c.key).map((n) => ({ label: n.name, count: counts[n.id] || 0 }))
     total = rows.reduce((s, r) => s + r.count, 0)
   }
   rows.sort((a, b) => b.count - a.count)
+  if (c.free) freeRows[c.key] = rows
   const reset = `<button class="btn btn-danger btn-sm" data-act="reset" data-cat="${c.key}">Effacer les votes de cette catégorie</button>`
   if (!total) return `<p class="empty">Aucun vote pour le moment.</p>${reset}`
   const max = Math.max(1, rows[0].count)
@@ -402,9 +440,17 @@ function resultsPanel(c) {
     .map((r, i) => `<div class="col"><span class="cv">${i === 0 ? '👑 ' : ''}${r.count}</span><div class="cb" style="height:${Math.max(1.5, (r.count / max) * 82)}%;--c:${col(i)}"></div></div>`)
     .join('')}</div><div class="col-names">${rows.map((r) => `<span title="${esc(r.label)}">${esc(r.label.split(' ')[0])}</span>`).join('')}</div></div>`
   const seg = `<div class="seg" role="group" aria-label="Type de diagramme"><button data-act="chart" data-mode="donut" class="${chartMode === 'donut' ? 'on' : ''}">Camembert</button><button data-act="chart" data-mode="cols" class="${chartMode === 'cols' ? 'on' : ''}">Colonnes</button></div>`
-  return `${seg}${chartMode === 'cols' ? cols : donut}<ol class="res">${rows
+  const mf = c.free && mergeFrom && mergeFrom.cat === c.key ? mergeFrom : null
+  const mergeBtn = (r, i) => {
+    if (!c.free || rows.length < 2) return ''
+    if (!mf) return `<button class="btn btn-ghost btn-xs" data-act="mfrom" data-cat="${c.key}" data-i="${i}">Fusionner</button>`
+    if (mf.label === r.label) return `<button class="btn btn-ghost btn-xs" data-act="mcancel" data-cat="${c.key}">Annuler</button>`
+    return `<button class="btn btn-gold btn-xs" data-act="mto" data-cat="${c.key}" data-i="${i}">Fusionner ici</button>`
+  }
+  const mergeNote = mf ? `<p class="merge-note">Fusion : touche « Fusionner ici » sur le bon nom pour y ajouter les votes de <b>${esc(mf.label)}</b>.</p>` : ''
+  return `${seg}${chartMode === 'cols' ? cols : donut}${mergeNote}<ol class="res">${rows
     .map((r, i) => `<li><div class="res-line"><span><i class="dot" style="background:${col(i)}"></i>${esc(r.label)}</span><em>${plural(r.count, 'vote')} · ${Math.round((r.count / total) * 100)} %</em></div>
-      <div class="bar"><i style="width:${(r.count / max) * 100}%;--c:${col(i)}"></i></div></li>`)
+      <div class="bar"><i style="width:${(r.count / max) * 100}%;--c:${col(i)}"></i></div>${mergeBtn(r, i) ? `<div class="merge-row">${mergeBtn(r, i)}</div>` : ''}</li>`)
     .join('')}</ol>
     <p class="res-total">${plural(total, 'vote')} au total${c.free ? ' · les écritures différentes du même nom sont regroupées' : ''}</p>${reset}`
 }
@@ -462,6 +508,11 @@ async function onClick(e) {
   if (act === 'tab') { panel[key] = panel[key] === el.dataset.tab ? null : el.dataset.tab; return drawDashboard() }
   if (act === 'showres') return run(() => sb.from('categories').update({ show_results: true }).eq('key', key), "Impossible d'afficher les résultats.")
   if (act === 'hideres') return run(() => sb.from('categories').update({ show_results: false }).eq('key', key), 'Impossible de masquer les résultats.')
+  if (act === 'pickwin') return run(() => sb.from('categories').update({ winner_label: el.dataset.label }).eq('key', key), 'Impossible de choisir ce gagnant.')
+  if (act === 'showwin') {
+    const t = tiedTop(c)
+    if (t.length && !t.some((x) => nameKey(x.label) === nameKey(c.winner_label || ''))) { window.alert('Il y a une égalité en tête.\n\nChoisis d\'abord le gagnant dans la case « Égalité en tête ».'); return }
+  }
   if (act === 'showwin') return run(() => sb.from('categories').update({ show_winner: true }).eq('key', key), "Impossible d'afficher le gagnant.")
   if (act === 'hidewin') return run(() => sb.from('categories').update({ show_winner: false }).eq('key', key), 'Impossible de masquer le gagnant.')
   if (act === 'open') return run(() => sb.from('categories').update({ status: 'ouvert' }).eq('key', key), "Impossible d'ouvrir le vote.")
@@ -503,9 +554,24 @@ async function onClick(e) {
     if (!window.confirm(`Retirer ${n.name} ?${v ? `\n\nSes ${plural(v, 'vote')} seront aussi supprimés.` : ''}`)) return
     return run(() => sb.from('nominees').delete().eq('id', id), 'Impossible de retirer ce nominé.')
   }
+  if (act === 'mcancel') { mergeFrom = null; return drawDashboard() }
+  if (act === 'mfrom') {
+    const r = (freeRows[key] || [])[+el.dataset.i]
+    if (!r) return
+    mergeFrom = { cat: key, names: r.names, label: r.label }
+    return drawDashboard()
+  }
+  if (act === 'mto') {
+    const r = (freeRows[key] || [])[+el.dataset.i]
+    if (!r || !mergeFrom) return
+    const src = mergeFrom
+    if (!window.confirm(`Regrouper « ${src.label} » dans « ${r.label} » ?\n\nLes votes de « ${src.label} » seront comptés pour « ${r.label} ».`)) return
+    mergeFrom = null
+    return run(() => sb.rpc('merge_free_names', { p_category: key, p_from: src.names, p_to: r.label }), 'Impossible de fusionner ces noms.')
+  }
   if (act === 'reset') {
     if (!window.confirm(`Effacer tous les votes de « ${c.title} » ?\n\nCette action est définitive.`)) return
-    return run(() => sb.from('votes').delete().eq('category_key', key), "Impossible d'effacer les votes.")
+    return run(async () => { await sb.from('categories').update({ winner_label: null }).eq('key', key); return sb.from('votes').delete().eq('category_key', key) }, "Impossible d'effacer les votes.")
   }
   if (act === 'export') return exportExcel()
 }
